@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Grau 3D Online</title>
+    <style>
+        * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+        body { margin: 0; overflow: hidden; background: #111; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        canvas { display: block; }
+        
+        /* HUD Superior */
+        #hud {
+            position: absolute; top: 10px; left: 10px; right: 10px;
+            display: flex; justify-content: space-between; align-items: flex-start;
+            color: white; pointer-events: none; z-index: 10;
+        }
+        .panel {
+            background: rgba(0, 0, 0, 0.7); padding: 10px 15px; border-radius: 10px;
+            border: 1px solid #444; pointer-events: auto;
+        }
+        h2 { margin: 0 0 5px 0; font-size: 16px; color: #ff9800; }
+        p { margin: 4px 0; font-size: 13px; }
+        input {
+            padding: 6px; border-radius: 5px; border: none; width: 130px;
+            background: #222; color: #fff; border: 1px solid #555;
+        }
+        button.ui-btn {
+            padding: 6px 10px; border-radius: 5px; border: none;
+            background: #ff9800; color: #000; font-weight: bold; cursor: pointer;
+        }
+        button.ui-btn:active { background: #e68900; }
+
+        /* Velocímetro e Ângulo */
+        #stats { text-align: right; }
+        .big-num { font-size: 24px; font-weight: bold; color: #00e676; }
+        #alerta {
+            position: absolute; top: 30%; left: 50%; transform: translate(-50%, -50%);
+            font-size: 28px; font-weight: bold; color: #ff1744; text-shadow: 2px 2px 4px #000;
+            display: none; z-index: 20;
+        }
+
+        /* Controles Mobile / Touch */
+        #controls {
+            position: absolute; bottom: 20px; left: 20px; right: 20px;
+            display: flex; justify-content: space-between; z-index: 10; pointer-events: none;
+        }
+        .ctrl-group { display: flex; gap: 15px; pointer-events: auto; }
+        .touch-btn {
+            width: 70px; height: 70px; border-radius: 50%;
+            background: rgba(255, 255, 255, 0.15); border: 2px solid rgba(255, 255, 255, 0.4);
+            color: white; font-weight: bold; font-size: 13px;
+            display: flex; align-items: center; justify-content: center; text-align: center;
+            backdrop-filter: blur(4px);
+        }
+        .touch-btn:active, .touch-btn.active { background: rgba(255, 152, 0, 0.6); border-color: #ff9800; }
+        .btn-gas { background: rgba(0, 230, 118, 0.2); border-color: #00e676; }
+        .btn-brake { background: rgba(255, 23, 68, 0.2); border-color: #ff1744; }
+    </style>
+    <!-- Bibliotecas 3D (Three.js) e Multiplayer P2P (PeerJS) -->
+    <script src="https://cloudflare.com"></script>
+    <script src="https://unpkg.com"></script>
+</head>
+<body>
+
+    <div id="hud">
+        <div class="panel">
+            <h2>🏍️ GRAU 3D ONLINE</h2>
+            <p>Seu ID: <strong id="my-id" style="color:#00e676">Gerando...</strong></p>
+            <div style="margin-top:6px;">
+                <input type="text" id="friend-id" placeholder="ID do Amigo">
+                <button class="ui-btn" onclick="conectarAmigo()">Entrar</button>
+            </div>
+            <p id="status-rede" style="color:#aaa; font-size:11px; margin-top:5px;">PC: Setas / W,A,S,D + Espaço (Empinar)</p>
+        </div>
+
+        <div class="panel" id="stats">
+            <div><span class="big-num" id="speed">0</span> km/h</div>
+            <div>Ângulo: <span id="angle" style="color:#ff9800; font-weight:bold;">0</span>°</div>
+            <div>Pontos Grau: <span id="score" style="color:#00b0ff; font-weight:bold;">0</span></div>
+        </div>
+    </div>
+
+    <div id="alerta">CAIU! REINICIANDO...</div>
+
+    <!-- Controles na Tela -->
+    <div id="controls">
+        <div class="ctrl-group">
+            <div class="touch-btn" id="btn-left">ESQ</div>
+            <div class="touch-btn" id="btn-right">DIR</div>
+        </div>
+        <div class="ctrl-group">
+            <div class="touch-btn btn-brake" id="btn-brake">FREIO<br>(Baixar)</div>
+            <div class="touch-btn" id="btn-wheelie">PUXAR<br>GRAU</div>
+            <div class="touch-btn btn-gas" id="btn-gas">ACELERAR</div>
+        </div>
+    </div>
+
+<script>
+    // --- 1. CONFIGURAÇÃO DA CENA 3D (THREE.JS) ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x87CEEB); // Céu azul
+    scene.fog = new THREE.Fog(0x87CEEB, 30, 180);
+
+    const camera = new THREE.PerspectiveCamera(65, window.innerWidth / window.innerHeight, 0.1, 300);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    document.body.appendChild(renderer.domElement);
+
+    // Iluminação
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(ambientLight);
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    dirLight.position.set(20, 50, 20);
+    scene.add(dirLight);
+
+    // Chão e Pista
+    const roadGeo = new THREE.PlaneGeometry(24, 4000);
+    const roadMat = new THREE.MeshLambertMaterial({ color: 0x333333 });
+    const road = new THREE.Mesh(roadGeo, roadMat);
+    road.rotation.x = -Math.PI / 2;
+    scene.add(road);
+
+    // Grama ao redor
+    const grassGeo = new THREE.PlaneGeometry(500, 4000);
+    const grassMat = new THREE.MeshLambertMaterial({ color: 0x2e7d32 });
+    const grass = new THREE.Mesh(grassGeo, grassMat);
+    grass.rotation.x = -Math.PI / 2;
+    grass.position.y = -0.05;
+    scene.add(grass);
+
+    // Faixas da pista e postes para sensação de velocidade
+    const lineGeo = new THREE.PlaneGeometry(0.4, 4);
+    const lineMat = new THREE.MeshBasicMaterial({ color: 0xffeb3b });
+    for (let z = -1800; z < 1800; z += 15) {
+        const line = new THREE.Mesh(lineGeo, lineMat);
+        line.rotation.x = -Math.PI / 2;
+        line.position.set(0, 0.02, z);
+        scene.add(line);
+    }
+
+    // --- 2. FUNÇÃO PARA CRIAR MOTO + PILOTO 3D ---
+    function criarMoto(corMoto) {
+        const grupoPrincipal = new THREE.Group();
+        
+        // Pivô na roda traseira (essencial para empinar realista!)
+        const pivoGrau = new THREE.Group();
+        pivoGrau.position.set(0, 0.4, 0.8); // Posição do eixo traseiro
+        grupoPrincipal.add(pivoGrau);
+
+        const wheelGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.25, 16);
+        wheelGeo.rotateZ(Math.PI / 2);
+        const wheelMat = new THREE.MeshLambertMaterial({ color: 0x111111 });
+
+        // Roda Traseira (no centro do pivô)
+        const rodaTras = new THREE.Mesh(wheelGeo, wheelMat);
+        pivoGrau.add(rodaTras);
+
+        // Roda Dianteira
+        const rodaFrente = new THREE.Mesh(wheelGeo, wheelMat);
+        rodaFrente.position.set(0, 0, -1.6);
+        pivoGrau.add(rodaFrente);
+
+        // Chassi / Tanque
+        const corpoGeo = new THREE.BoxGeometry(0.45, 0.45, 1.3);
+        const corpoMat = new THREE.MeshLambertMaterial({ color: corMoto });
+        const corpo = new THREE.Mesh(corpoGeo, corpoMat);
+        corpo.position.set(0, 0.45, -0.75);
+        pivoGrau.add(corpo);
+
+        // Guidão
+        const guidaoGeo = new THREE.BoxGeometry(0.85, 0.08, 0.08);
+        const guidao = new THREE.Mesh(guidaoGeo, wheelMat);
+        guidao.position.set(0, 0.85, -1.3);
+        pivoGrau.add(guidao);
+
+        // Piloto (Tronco e Capacete)
+        const pilotoMat = new THREE.MeshLambertMaterial({ color: 0x222222 });
+        const tronco = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.65, 0.3), pilotoMat);
+        tronco.position.set(0, 0.95, -0.55);
+        tronco.rotation.x = -0.2;
+        pivoGrau.add(tronco);
+
+        const capaceteMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+        const capacete = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 16), capaceteMat);
+        capacete.position.set(0, 1.42, -0.62);
+        pivoGrau.add(capacete);
+
+        scene.add(grupoPrincipal);
+        return { root: grupoPrincipal, pivo: pivoGrau };
+    }
+
+    // Cria a moto do jogador local (Vermelha)
+    const minhaMoto = criarMoto(0xe53935);
+
+    // --- 3. VARIÁVEIS DE FÍSICA E CONTROLE ---
+    let posX = 0, posZ = 0, rotY = 0;
+    let velocidade = 0;
+    let anguloGrau = 0; // Em graus (0 a 95)
+    let velAngularGrau = 0;
+    let pontuacao = 0;
+    let caido = false;
+
+    const inputs = { up: false, down: false, left: false, right: false, wheelie: false };
+
+    // Teclado
+    window.addEventListener('keydown', (e) => {
+        if (e.code === 'KeyW' || e.code === 'ArrowUp') inputs.up = true;
+        if (e.code === 'KeyS' || e.code === 'ArrowDown') inputs.down = true;
+        if (e.code === 'KeyA' || e.code === 'ArrowLeft') inputs.left = true;
+        if (e.code === 'KeyD' || e.code === 'ArrowRight') inputs.right = true;
+        if (e.code === 'Space') inputs.wheelie = true;
+    });
+    window.addEventListener('keyup', (e) => {
+        if (e.code === 'KeyW' || e.code === 'ArrowUp') inputs.up = false;
+        if (e.code === 'KeyS' || e.code === 'ArrowDown') inputs.down = false;
+        if (e.code === 'KeyA' || e.code === 'ArrowLeft') inputs.left = false;
+        if (e.code === 'KeyD' || e.code === 'ArrowRight') inputs.right = false;
+        if (e.code === 'Space') inputs.wheelie = false;
+    });
+
+    // Touch Mobile
+    function bindTouch(id, key) {
+        const el = document.getElementById(id);
+        el.addEventListener('touchstart', (e) => { e.preventDefault(); inputs[key] = true; el.classList.add('active'); });
+        el.addEventListener('touchend', (e) => { e.preventDefault(); inputs[key] = false; el.classList.remove('active'); });
